@@ -1,6 +1,6 @@
 const CITY={
   kawasaki:{label:"川崎市",note:"小学校はA〜C地区で献立が異なります。",variants:[["elementary-A","小学校 A地区（川崎区・中原区）"],["elementary-B","小学校 B地区（幸区・多摩区・麻生区）"],["elementary-C","小学校 C地区（高津区・宮前区）"]]},
-  mihara:{label:"三原市",note:"共同調理場別の小学校献立を表示します。",variants:[["east","東部共同調理場・小学校"],["west","西部共同調理場・小学校"],["north","北部共同調理場・小学校"]]},
+  mihara:{label:"三原市",note:"現在、三原市公式サイトで日別に公開されている東部共同調理場の『今日の給食』を表示します。",variants:[["east","東部共同調理場"]]},
   kagoshima:{label:"鹿児島市",note:"中央・谷山給食センターのA〜Eブロック献立を表示します。",variants:[["A","Aブロック"],["B","Bブロック"],["C","Cブロック"],["D","Dブロック"],["E","Eブロック"]]}
 };
 const CATEGORY_LABEL={staple:"主食",main:"主菜",side:"副菜",soup:"汁もの",milk:"飲みもの",dessert:"デザート"};
