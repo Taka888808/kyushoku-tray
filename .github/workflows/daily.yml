@@ -1,0 +1,74 @@
+name: Daily school lunch update
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 5 * * *'
+      timezone: 'Asia/Tokyo'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages-daily'
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_IMAGE_MODEL: gpt-image-2.5-flare
+      OPENAI_IMAGE_QUALITY: medium
+      OPENAI_IMAGE_SIZE: 1024x1024
+      GENERATED_DIR: site/images/dishes
+      ALLOW_DEMO_FALLBACK: '0'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build today's menus and only generate missing dish photos
+        run: python scripts/build_site.py
+
+      - name: Save generated data and reusable photos back to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data site/images
+          if git diff --cached --quiet; then
+            echo "No generated files changed."
+          else
+            git commit -m "chore: update school lunch $(date +%F)"
+            git push
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
