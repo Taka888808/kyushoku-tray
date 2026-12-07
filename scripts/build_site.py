@@ -16,7 +16,7 @@ import pipeline  # noqa: E402
 
 TARGETS = {
     "kawasaki": ["elementary-A", "elementary-B", "elementary-C"],
-    "mihara": ["east", "west", "north"],
+    "mihara": ["east"],
     "kagoshima": ["A", "B", "C", "D", "E"],
 }
 
