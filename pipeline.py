@@ -43,6 +43,7 @@ SOURCES = {
     "kawasaki_menu_page": "https://www.city.kawasaki.jp/880/page/0000037906.html",
     "kawasaki_origin": "https://kawasaki-kyushokukai.or.jp/",
     "mihara": "https://www.city.mihara.hiroshima.jp/soshiki/43/index.html",
+    "mihara_education": "https://www.city.mihara.hiroshima.jp/life/1/31/index.html",
     "mihara_origin": "https://www.city.mihara.hiroshima.jp/soshiki/43/155560.html",
     "kagoshima": "https://www.city.kagoshima.lg.jp/kyoiku/kyoiku/kyusyokucent/20170601/kondate/tyutanikondate.html",
 }
@@ -140,14 +141,28 @@ def with_image_urls(meal: dict, city_code: str, variant_code: str) -> dict:
     return out
 
 
-def parse_date_cell(v, target_year: int | None = None):
+def parse_date_cell(v, target_year: int | None = None, target_month: int | None = None):
+    """Parse the various date formats used by municipal spreadsheets.
+
+    Kawasaki sometimes stores only the day number (e.g. 7 / "7日") in the
+    提供日 column, so target_month is used to reconstruct the full date.
+    """
     if isinstance(v, datetime): return v.date()
     if isinstance(v, date): return v
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        d = int(v)
+        if 1 <= d <= 31 and target_year and target_month:
+            try: return date(target_year, target_month, d)
+            except ValueError: return None
     s = norm(v)
     m = re.search(r"(?:(\d{4})[./年-])?(\d{1,2})[./月-](\d{1,2})", s)
     if m:
         y = int(m.group(1) or target_year or date.today().year)
         return date(y, int(m.group(2)), int(m.group(3)))
+    m = re.fullmatch(r"(\d{1,2})\s*日?", s)
+    if m and target_year and target_month:
+        try: return date(target_year, target_month, int(m.group(1)))
+        except ValueError: return None
     return None
 
 
@@ -244,7 +259,7 @@ def kawasaki_menu(target: date, variant: str) -> dict:
         current_menu = None
         for row in rows[header_i+1:]:
             if cols["date"] < len(row) and row[cols["date"]] not in (None, ""):
-                current_date = parse_date_cell(row[cols["date"]], target.year)
+                current_date = parse_date_cell(row[cols["date"]], target.year, target.month)
             if cols["menu"] < len(row) and row[cols["menu"]] not in (None, ""):
                 current_menu = norm(row[cols["menu"]])
             if current_date != target or not current_menu:
@@ -289,121 +304,73 @@ def kawasaki_menu(target: date, variant: str) -> dict:
 
 # ---------- Mihara ----------
 
-def mihara_month_page(target: date) -> str:
-    page = http_get(SOURCES["mihara"])
+def mihara_today_page(target: date) -> str:
+    """Find the current month's official '今日の給食' page.
+
+    In Dec 2026 the current page is linked from the School Education category,
+    while the older School Lunch department index can lag behind. Search both.
+    """
+    label = f"令和{reiwa_year(target.year)}年{target.month}月分"
+    pages = [SOURCES.get("mihara_education"), SOURCES["mihara"]]
+    for base in [x for x in pages if x]:
+        try:
+            page = http_get(base)
+            soup = BeautifulSoup(page.text, "html.parser")
+            for a in soup.find_all("a", href=True):
+                txt = norm(a.get_text(" ", strip=True))
+                if label in txt and "東部共同調理場" in txt and "今日の給食" in txt:
+                    return urljoin(page.url, a["href"])
+        except Exception:
+            continue
+    raise RuntimeError("三原市の当月『今日の給食』ページが見つかりません。")
+
+
+def _jp_digits(s: str) -> str:
+    return str(s).translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+
+
+def mihara_parse_today_page(page_url: str, target: date) -> list[str]:
+    page = http_get(page_url)
     soup = BeautifulSoup(page.text, "html.parser")
-    label = f"令和{reiwa_year(target.year)}年{target.month}月"
-    for a in soup.find_all("a", href=True):
-        txt = norm(a.get_text(" ", strip=True))
-        if label in txt and "給食献立表" in txt:
-            return urljoin(page.url, a["href"])
-    raise RuntimeError("三原市の当月献立ページが見つかりません。")
+    # headings are like '12月8日（火曜日）'; normalize spaces/full-width digits.
+    heading = None
+    for h in soup.find_all(["h2", "h3", "h4"]):
+        txt = norm(_jp_digits(h.get_text(" ", strip=True)))
+        if re.search(rf"{target.month}\s*月\s*{target.day}\s*日", txt):
+            heading = h
+            break
+    if not heading:
+        raise RuntimeError("三原市の『今日の給食』ページに対象日の記載がありません。")
 
-
-def group_words_by_line(words, tolerance=3):
-    lines = []
-    for w in sorted(words, key=lambda x:(x["top"], x["x0"])):
-        placed = False
-        for line in lines:
-            if abs(line[0]["top"] - w["top"]) <= tolerance:
-                line.append(w); placed = True; break
-        if not placed: lines.append([w])
-    return [" ".join(x["text"] for x in sorted(line,key=lambda y:y["x0"])) for line in lines]
-
-
-def mihara_parse_pdf(data: bytes, target: date) -> tuple[list[str], list[str], dict, dict]:
-    with pdfplumber.open(io.BytesIO(data)) as pdf:
-        page = pdf.pages[0]
-        W, H = page.width, page.height
-        words = page.extract_words(x_tolerance=1, y_tolerance=2, keep_blank_chars=False)
-        dates = []
-        for w in words:
-            t = re.sub(r"\D", "", w["text"])
-            if t and 1 <= int(t) <= 31 and w["x0"] < W*0.085:
-                dates.append((int(t), w["top"]))
-        tops = sorted(dates, key=lambda x:x[1])
-        match = next((x for x in tops if x[0] == target.day), None)
-        if not match:
-            raise RuntimeError("三原市PDFで対象日を見つけられませんでした。")
-        top = match[1] - 3
-        next_top = min([y for d,y in tops if y > match[1] + 5], default=H*0.82)
-        bottom = next_top - 2
-        row_words = [w for w in words if top <= w["top"] < bottom]
-
-        menu_words = [w for w in row_words if W*0.085 < w["x0"] < W*0.40]
-        menu_lines = [norm(x) for x in group_words_by_line(menu_words, 2.5)]
-        menu_lines = [x for x in menu_lines if x and not re.fullmatch(r"[\d.]+", x)]
-        # Remove line fragments that are only labels/icons; keep dish text.
-        menu = []
-        for line in menu_lines:
-            line = re.sub(r"^\d+\s*", "", line)
-            if line and line not in menu and not re.search(r"エネルギー|たんぱく質", line):
-                menu.append(line)
-
-        ingredient_words = [w for w in row_words if w["x0"] >= W*0.50]
-        ingredient_text = " ".join(group_words_by_line(ingredient_words, 2.5))
-        tokens = [norm(x) for x in re.split(r"[\s　]+", ingredient_text) if norm(x)]
-        blacklist = {"あか","みどり","き","血","や肉に","なる","体","の調子を","ととのえる","エネルギーの","もとになる"}
-        ingredients = []
-        for t in tokens:
-            if t in blacklist or re.fullmatch(r"[\d.]+", t): continue
-            if len(t) <= 25 and t not in ingredients:
-                ingredients.append(t)
-
-        nums = []
-        for w in row_words:
-            if W*0.39 <= w["x0"] < W*0.50:
-                s = w["text"].replace(",","")
-                if re.fullmatch(r"\d+(?:\.\d+)?", s):
-                    nums.append(float(s))
-        energy = next((x for x in nums if x >= 300), None)
-        protein = next((x for x in nums if 5 <= x < 100 and x != energy), None)
-
-        # infer missing standard items from ingredients
-        if not any(re.search(r"牛乳|ぎゅうにゅう", m) for m in menu): menu.append("牛乳")
-        if not any(category_for(m) == "staple" for m in menu):
-            if any(re.search(r"コッペパン|パン", x) for x in ingredients): menu.insert(0, "コッペパン")
-            elif any(re.search(r"こめ|米", x) for x in ingredients): menu.insert(0, "ごはん")
-
-        full_text = page.extract_text(x_tolerance=1, y_tolerance=2) or ""
-        monthly = {}
-        patterns = {
-            "energy_kcal": r"エネルギー\s*kcal\s*([\d.]+)", "protein_g": r"たんぱく質\s*g\s*([\d.]+)",
-            "fat_g": r"脂質\s*g\s*([\d.]+)", "calcium_mg": r"カルシウム\s*mg\s*([\d.]+)",
-            "magnesium_mg": r"マグネシウム\s*mg\s*([\d.]+)", "iron_mg": r"鉄\s*mg\s*([\d.]+)",
-            "zinc_mg": r"亜鉛\s*mg\s*([\d.]+)", "fiber_g": r"食物繊維\s*総量\s*g\s*([\d.]+)",
-            "vitamin_a_ug": r"レチノール当量\s*μg\s*([\d.]+)", "vitamin_b1_mg": r"ビタミン\s*B1\s*mg\s*([\d.]+)",
-            "vitamin_b2_mg": r"ビタミン\s*B2\s*mg\s*([\d.]+)", "vitamin_c_mg": r"ビタミン\s*C\s*mg\s*([\d.]+)",
-            "salt_g": r"食塩\s*相当量g\s*([\d.]+)"
-        }
-        for k,p in patterns.items():
-            m = re.search(p, full_text, re.I)
-            if m:
-                try: monthly[k] = float(m.group(1))
-                except Exception: pass
-        # Mihara PDF text order can interleave the bottom nutrition table.
-        # Recover the standard 4x4 monthly-average matrix conservatively when labels are present.
-        if "今月の栄養価" in full_text:
-            lines0 = [norm(x) for x in full_text.splitlines()[:20]]
-            if len(lines0) >= 5:
-                nums_by_line = []
-                for line in lines0:
-                    vals = [float(x) for x in re.findall(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", line)]
-                    nums_by_line.append(vals)
-                try:
-                    # Typical official layout: row1 energy / Mg / VitA; row2 protein / Fe / B1;
-                    # row3 fat / Zn / B2; row4 Ca / fibre / VitC / salt.
-                    r1 = next(v for line,v in zip(lines0,nums_by_line) if "エネルギー" in line and len(v)>=3)
-                    r2 = next(v for line,v in zip(lines0,nums_by_line) if "たんぱく質" in line and len(v)>=3)
-                    r3 = next(v for line,v in zip(lines0,nums_by_line) if "脂質" in line and len(v)>=3)
-                    r4 = next(v for line,v in zip(lines0,nums_by_line) if ("カルシウム" in line or "ｶﾙｼｳﾑ" in line) and len(v)>=4)
-                    monthly.setdefault("energy_kcal", r1[0]); monthly.setdefault("magnesium_mg", r1[1]); monthly.setdefault("vitamin_a_ug", r1[2])
-                    monthly.setdefault("protein_g", r2[0]); monthly.setdefault("iron_mg", r2[1]); monthly.setdefault("vitamin_b1_mg", r2[2])
-                    monthly.setdefault("fat_g", r3[0]); monthly.setdefault("zinc_mg", r3[1]); monthly.setdefault("vitamin_b2_mg", r3[2])
-                    monthly.setdefault("calcium_mg", r4[0]); monthly.setdefault("fiber_g", r4[1]); monthly.setdefault("vitamin_c_mg", r4[2]); monthly.setdefault("salt_g", r4[3])
-                except Exception:
-                    pass
-        return menu, ingredients, {"energy_kcal":energy,"protein_g":protein}, monthly
+    candidates = []
+    node = heading
+    # Collect text until the next date heading. The menu is normally one comma-separated paragraph.
+    for nxt in heading.find_all_next():
+        if nxt is heading:
+            continue
+        if getattr(nxt, "name", None) in {"h2", "h3", "h4"}:
+            txt = norm(_jp_digits(nxt.get_text(" ", strip=True)))
+            if re.search(r"\d{1,2}\s*月\s*\d{1,2}\s*日", txt):
+                break
+        if getattr(nxt, "name", None) not in {"p", "div", "span"}:
+            continue
+        txt = norm(nxt.get_text(" ", strip=True))
+        if not txt or "ただ今ご覧頂けません" in txt or "Image" in txt:
+            continue
+        if "、" in txt or "," in txt or "，" in txt:
+            candidates.append(txt)
+            # Menu lines on this page are short and comma-separated; use the first credible one.
+            if len(txt) <= 180:
+                break
+    if not candidates:
+        raise RuntimeError("三原市の対象日の献立名を抽出できませんでした。")
+    line = min(candidates, key=len)
+    items = [norm(x) for x in re.split(r"[、,，]", line) if norm(x)]
+    # Filter obvious page UI fragments while preserving actual dish names.
+    items = [x for x in items if len(x) <= 45 and not re.search(r"お問い合わせ|印刷|更新日|記事ID", x)]
+    if not items:
+        raise RuntimeError("三原市の対象日の献立名を抽出できませんでした。")
+    return items
 
 
 def mihara_origin_map(target: date) -> tuple[dict[str,str], str]:
@@ -421,44 +388,67 @@ def mihara_origin_map(target: date) -> tuple[dict[str,str], str]:
 
 
 def mihara_menu(target: date, variant: str) -> dict:
-    page_url = mihara_month_page(target)
-    page = http_get(page_url)
-    soup = BeautifulSoup(page.text, "html.parser")
-    center_map = {"east":"東部共同調理場","west":"西部共同調理場","north":"北部共同調理場"}
-    center = center_map.get(variant, "東部共同調理場")
-    link = next((a for a in soup.find_all("a", href=True) if center in norm(a.get_text(" ", strip=True)) and "小学校" in norm(a.get_text(" ", strip=True)) and ".pdf" in a["href"].lower()), None)
-    if not link: raise RuntimeError("三原市の対象調理場の小学校献立PDFが見つかりません。")
-    pdf_url = urljoin(page.url, link["href"])
-    menu_names, meal_ingredients, meal_nutrition, monthly = mihara_parse_pdf(http_get(pdf_url).content, target)
+    # The current official daily page is for the East joint kitchen. Do not invent
+    # West/North menus when the city does not publish equivalent daily pages.
+    if variant not in ("", "east", None):
+        raise RuntimeError("三原市は現在、公式サイトで日別に確認できる東部共同調理場のみ表示しています。")
+    page_url = mihara_today_page(target)
+    menu_names = mihara_parse_today_page(page_url, target)
     origins, origin_source = mihara_origin_map(target)
     dishes = []
     for name in menu_names:
-        # Mihara's public table does not map each ingredient to each dish, so do not fabricate.
-        dishes.append({"name":name,"category":category_for(name),"ingredients":[],"nutrition":{},"nutrition_scope":"料理別値は公式資料で未公表"})
-    meal_ingredient_rows = [{"name":x,"amount":None,"unit":None,"origin":origins.get(norm_key(x))} for x in meal_ingredients]
+        dishes.append({
+            "name": name,
+            "category": category_for(name),
+            "ingredients": [],
+            "nutrition": {},
+            "nutrition_scope": "料理別の栄養値・材料量は『今日の給食』ページでは未公表"
+        })
     return {
-        "city":"三原市","variant":center+"・小学校","date":target.isoformat(),"dishes":dishes,
-        "meal_ingredients":meal_ingredient_rows,"meal_nutrition":meal_nutrition,"monthly_nutrition":monthly,
-        "source_url":pdf_url,"origin_source_url":origin_source,"updated_at":datetime.now().isoformat(timespec="seconds")
+        "city":"三原市", "variant":"東部共同調理場", "date":target.isoformat(), "dishes":dishes,
+        "meal_ingredients": [], "meal_nutrition": {}, "monthly_nutrition": {},
+        "source_url":page_url, "origin_source_url":origin_source,
+        "updated_at":datetime.now().isoformat(timespec="seconds")
     }
 
 
 # ---------- Kagoshima ----------
 
 def kagoshima_pdf_url(target: date, block: str) -> str:
+    """Find the official block PDF, with a direct current-month fallback.
+
+    Kagoshima currently publishes files such as documents/12a.pdf. The page
+    headings are not always easy to traverse reliably with BeautifulSoup, so
+    verify the predictable official URL when DOM discovery misses it.
+    """
     page = http_get(SOURCES["kagoshima"])
     soup = BeautifulSoup(page.text, "html.parser")
     heading = f"令和{reiwa_year(target.year)}年{target.month}月分予定献立"
-    marker = next((t.parent for t in soup.find_all(string=True) if heading in norm(t)), None)
+    # First: walk all elements in document order after the heading.
+    marker = None
+    for tag in soup.find_all(["h2", "h3", "h4", "p", "div"]):
+        if heading in norm(tag.get_text(" ", strip=True)):
+            marker = tag
+            break
     if marker:
         for a in marker.find_all_next("a", href=True):
             txt = norm(a.get_text(" ", strip=True))
             if f"{block.upper()}ブロック献立" in txt:
                 return urljoin(page.url, a["href"])
-            if "月分予定献立" in txt and heading not in txt:
+            # stop only after reaching the next month's heading
+            parent_txt = norm(a.parent.get_text(" ", strip=True)) if a.parent else txt
+            if "月分予定献立" in parent_txt and heading not in parent_txt and re.search(r"令和\d+年", parent_txt):
                 break
+    # Fallback used by the current official page (e.g. .../documents/12a.pdf).
+    direct = urljoin(page.url, f"documents/{target.month}{block.lower()}.pdf")
+    try:
+        r = http_get(direct)
+        ctype = r.headers.get("content-type", "").lower()
+        if "pdf" in ctype or r.content[:4] == b"%PDF":
+            return direct
+    except Exception:
+        pass
     raise RuntimeError("鹿児島市の対象月・ブロックPDFが見つかりません。")
-
 
 def split_numbered(text: str):
     parts = []
