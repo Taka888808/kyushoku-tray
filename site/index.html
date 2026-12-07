@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f0e6" />
+  <title>今日の給食トレー</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero shell">
+    <div>
+      <p class="eyebrow">KAWASAKI · MIHARA · KAGOSHIMA</p>
+      <h1>今日の給食トレー</h1>
+      <p class="lead">公式献立を読み取り、<strong>その日の料理ごとにAIで写真を作って</strong>トレーへ盛り付けます。</p>
+    </div>
+    <div class="live-pill"><span class="live-dot"></span><span id="liveText">公式データを確認中</span></div>
+  </header>
+
+  <main class="shell">
+    <section class="control-card card">
+      <div class="city-tabs">
+        <button class="city active" data-city="kawasaki">川崎市</button>
+        <button class="city" data-city="mihara">三原市</button>
+        <button class="city" data-city="kagoshima">鹿児島市</button>
+      </div>
+      <div class="controls">
+        <label>日付<input id="dateInput" type="date" /></label>
+        <label>地区・調理場<select id="variantSelect"></select></label>
+        <button class="refresh" id="refreshBtn">↻ 最新情報</button>
+      </div>
+      <p id="scopeNote" class="note"></p>
+    </section>
+
+    <section class="content-grid">
+      <section class="card tray-card">
+        <div class="tray-head">
+          <div>
+            <p class="eyebrow" id="cityLabel">川崎市</p>
+            <h2 id="dateLabel">今日の給食</h2>
+            <p id="variantLabel" class="muted"></p>
+          </div>
+          <div class="source-line">
+            <span class="badge" id="statusBadge">LIVE</span>
+            <a id="sourceLink" target="_blank" rel="noopener">公式献立 ↗</a>
+          </div>
+        </div>
+
+        <div class="tray" id="tray">
+          <div class="tray-slot slot-main" data-category="main"><span class="slot-name">主菜</span><div class="slot-content" id="slot-main"></div></div>
+          <div class="tray-slot slot-side" data-category="side"><span class="slot-name">副菜</span><div class="slot-content" id="slot-side"></div></div>
+          <div class="tray-slot slot-staple" data-category="staple"><span class="slot-name">主食</span><div class="slot-content" id="slot-staple"></div></div>
+          <div class="tray-slot slot-soup" data-category="soup"><span class="slot-name">汁もの</span><div class="slot-content" id="slot-soup"></div></div>
+          <div class="tray-slot slot-milk" data-category="milk"><span class="slot-name">飲みもの</span><div class="slot-content" id="slot-milk"></div></div>
+          <div class="tray-slot slot-dessert" data-category="dessert"><span class="slot-name">デザート</span><div class="slot-content" id="slot-dessert"></div></div>
+        </div>
+        <p class="photo-note">料理写真は献立名と公式食材情報からAI生成したイメージです。実際の盛り付け写真ではありません。</p>
+        <div id="errorBox" class="error hidden"></div>
+      </section>
+
+      <aside class="right-column">
+        <section class="card list-card">
+          <div class="section-head"><h3>献立一覧</h3><span>タップで詳細</span></div>
+          <div id="menuList" class="menu-list"></div>
+        </section>
+
+        <section class="card nutrition-overview">
+          <h3>献立全体の栄養</h3>
+          <div class="overview-grid">
+            <div><span>エネルギー</span><strong id="mealEnergy">—</strong></div>
+            <div><span>たんぱく質</span><strong id="mealProtein">—</strong></div>
+          </div>
+          <p id="nutritionScope" class="tiny"></p>
+        </section>
+
+        <section class="card small-card">
+          <h3>データについて</h3>
+          <p>栄養値・食材・産地は各自治体の公開資料にある範囲だけを表示します。公開されていない料理別数値は推測しません。</p>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <dialog id="detailDialog" class="detail-dialog">
+    <button id="closeDialog" class="dialog-close" aria-label="閉じる">×</button>
+    <div class="dialog-layout">
+      <div class="dialog-photo"><img id="dialogImage" alt="料理のAIイメージ" /></div>
+      <div class="dialog-content">
+        <p class="eyebrow" id="dialogCategory"></p>
+        <h2 id="dialogTitle"></h2>
+        <p id="dialogScope" class="scope-pill"></p>
+
+        <section class="detail-section">
+          <h3>使用食材・原産地</h3>
+          <div id="ingredientList" class="ingredient-list"></div>
+        </section>
+
+        <section class="detail-section">
+          <h3>栄養情報</h3>
+          <div id="nutritionGrid" class="nutrition-grid"></div>
+          <p id="nutritionNote" class="tiny"></p>
+        </section>
+
+        <section class="detail-section sources">
+          <h3>公式資料</h3>
+          <a id="detailSource" target="_blank" rel="noopener">献立資料を見る ↗</a>
+          <a id="originSource" target="_blank" rel="noopener">産地資料を見る ↗</a>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <footer class="shell footer"><span>今日の給食トレー</span><span>公式資料＋AI料理イメージ</span></footer>
+  <script src="app.js"></script>
+</body>
+</html>
