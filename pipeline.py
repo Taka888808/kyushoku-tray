@@ -740,6 +740,225 @@ def kagoshima_menu(target: date, variant: str) -> dict:
     }
 
 
+
+# ---------- Robust PDF-first overrides (v4) ----------
+
+def _day_cell(page, target: date, grid_left: float, grid_right: float, grid_top: float, grid_bottom: float):
+    """Crop the calendar cell for target day using weekday column + large day-number anchor."""
+    if target.weekday() >= 5:
+        raise MenuUnavailable("土日で給食はありません。")
+    W, H = float(page.width), float(page.height)
+    x0 = W * grid_left + (W * (grid_right-grid_left) / 5.0) * target.weekday()
+    x1 = W * grid_left + (W * (grid_right-grid_left) / 5.0) * (target.weekday()+1)
+    words = page.extract_words(x_tolerance=1, y_tolerance=2, keep_blank_chars=False)
+    cands=[]
+    for w in words:
+        t=_jp_digits(str(w.get('text',''))).strip()
+        if t != str(target.day):
+            continue
+        cx=(float(w['x0'])+float(w['x1']))/2
+        top=float(w['top'])
+        if not (x0 <= cx <= x1):
+            continue
+        if not (H*grid_top <= top <= H*grid_bottom):
+            continue
+        h=max(1.0,float(w.get('bottom',top))-top)
+        cands.append((h,top,w))
+    if not cands:
+        raise MenuUnavailable("公式PDFに対象日の給食が見つかりません。")
+    maxh=max(x[0] for x in cands)
+    big=[x for x in cands if x[0] >= maxh*0.72]
+    _,anchor_top,anchor=max(big,key=lambda x:(x[0],-x[1]))
+
+    # Prefer the date exactly one week later in the same weekday column as lower boundary.
+    next_day=target.day+7
+    next_tops=[]
+    for w in words:
+        t=_jp_digits(str(w.get('text',''))).strip()
+        if t != str(next_day):
+            continue
+        cx=(float(w['x0'])+float(w['x1']))/2
+        top=float(w['top'])
+        h=max(1.0,float(w.get('bottom',top))-top)
+        if x0 <= cx <= x1 and top > anchor_top+12 and h >= maxh*0.60:
+            next_tops.append(top)
+    if next_tops:
+        y1=min(next_tops)-2
+    else:
+        # Estimate one calendar row.  Works for the final school week too.
+        y1=min(H*grid_bottom, anchor_top + H*(grid_bottom-grid_top)/4.15)
+    y0=max(H*grid_top, anchor_top-4)
+    if y1 <= y0+25:
+        y1=min(H*grid_bottom, y0 + H*(grid_bottom-grid_top)/4.15)
+    return page.crop((max(0,x0+1), max(0,y0), min(W,x1-1), min(H,y1)))
+
+
+def _parse_amount_line(line: str):
+    s=norm(line)
+    m=re.match(r"^(.+?)\s+([0-9]+(?:\.[0-9]+)?|適量)$", s)
+    if not m:
+        return s, None, None
+    name=norm(m.group(1)); val=m.group(2)
+    if val == '適量':
+        return name, '適量', None
+    try:
+        return name, float(val), 'g'
+    except Exception:
+        return name, val, None
+
+
+def kawasaki_pdf_url(target: date, variant: str) -> str:
+    code=(variant.split('-')[-1] if variant else 'B').upper()
+    page=http_get(SOURCES['kawasaki_menu_page'])
+    soup=BeautifulSoup(page.content,'html.parser')
+    wanted={'A':'A地区','B':'B地区','C':'C地区'}.get(code, code+'地区')
+    # Current official page always lists the current month's A/B/C PDFs together.
+    for a in soup.find_all('a', href=True):
+        txt=norm(a.get_text(' ',strip=True))
+        href=str(a.get('href') or '')
+        if txt.startswith(wanted) and '.pdf' in href.lower():
+            return urljoin(page.url, href)
+    raise RuntimeError('川崎市の当月PDFが見つかりません。')
+
+
+_kawasaki_xlsx_fallback = globals().get('kawasaki_menu')
+
+def kawasaki_menu(target: date, variant: str) -> dict:
+    code=(variant.split('-')[-1] if variant else 'B').upper()
+    pdf_url=kawasaki_pdf_url(target, variant)
+    raw=http_get(pdf_url).content
+    with pdfplumber.open(io.BytesIO(raw)) as pdf:
+        page=pdf.pages[0]
+        # Kawasaki elementary PDFs: five weekday columns, school-lunch calendar occupies upper ~82%.
+        cell=_day_cell(page,target,0.028,0.963,0.030,0.825)
+        txt=cell.extract_text(x_tolerance=1,y_tolerance=2) or ''
+
+    nutrition={'energy_kcal':None,'protein_g':None}
+    nm=re.search(r"エネルギー\s*([0-9]{3,4})\s*kcal\s*たんぱく質\s*([0-9.]+)\s*g", _jp_digits(txt), re.S|re.I)
+    if nm:
+        nutrition={'energy_kcal':float(nm.group(1)),'protein_g':float(nm.group(2))}
+
+    dishes=[]
+    # Detailed Kawasaki PDF marks each prepared dish with ● and lists ingredient amounts below it.
+    chunks=re.split(r"●", txt)
+    for chunk in chunks[1:]:
+        lines=[norm(x) for x in chunk.splitlines() if norm(x)]
+        if not lines: continue
+        name=lines[0]
+        name=re.sub(r"\s+",'',name)
+        if not name or 'エネルギー' in name: continue
+        ingredients=[]
+        for ln in lines[1:]:
+            if 'エネルギー' in ln or 'たんぱく質' in ln: break
+            if re.fullmatch(r"\d{1,2}|[（(]?[月火水木金土日][）)]?", _jp_digits(ln)): continue
+            ing,amount,unit=_parse_amount_line(ln)
+            if ing and len(ing) <= 40:
+                ingredients.append({'name':ing,'amount':amount,'unit':unit,'origin':None})
+        dishes.append({'name':name,'category':category_for(name),'ingredients':ingredients,'nutrition':{},'nutrition_scope':'料理別の栄養値は未公表'})
+
+    # Milk is printed in the menu title rather than as a ● recipe block.
+    if re.search(r"ぎゅうにゅう|牛乳", txt) and not any(d['category']=='milk' for d in dishes):
+        dishes.append({'name':'牛乳','category':'milk','ingredients':[{'name':'牛乳','amount':None,'unit':None,'origin':None}], 'nutrition':{}, 'nutrition_scope':'料理別の栄養値は未公表'})
+    if len(dishes) < 2:
+        # Fall back to the XLSX parser if PDF layout changes.
+        return globals()['_kawasaki_xlsx_fallback'](target,variant)
+
+    origins,origin_source=kawasaki_origin_map(target)
+    for d in dishes:
+        for ing in d.get('ingredients',[]):
+            ing['origin']=origins.get(norm_key(ing['name']))
+    label={'A':'小学校 A地区（川崎区・中原区）','B':'小学校 B地区（幸区・多摩区・麻生区）','C':'小学校 C地区（高津区・宮前区）'}.get(code,variant)
+    return {'city':'川崎市','variant':label,'date':target.isoformat(),'dishes':dishes,'meal_nutrition':nutrition,'monthly_nutrition':{},'source_url':pdf_url,'origin_source_url':origin_source,'updated_at':datetime.now(ZoneInfo('Asia/Tokyo')).isoformat(timespec='seconds')}
+
+
+
+def _kagoshima_clean_menu_piece(s: str) -> str:
+    s=_jp_digits(norm(s))
+    s=re.sub(r"^\d{1,2}\s*",'',s)
+    s=re.sub(r"(おもに|エネルギー|調味料).*$",'',s).strip(' ・　')
+    return s
+
+
+def kagoshima_parse_pdf(data: bytes, target: date) -> tuple[list[dict], dict, dict[str,str]]:
+    if target.weekday() >= 5:
+        raise MenuUnavailable('土日で給食はありません。')
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        page=pdf.pages[0]
+        # Kagoshima calendar grid is the upper ~70% of the page.
+        cell=_day_cell(page,target,0.047,0.955,0.075,0.710)
+        Hc=float(cell.height)
+        upper=cell.crop((0,0,float(cell.width),Hc*0.34))
+        utext=_jp_digits(upper.extract_text(x_tolerance=1,y_tolerance=2) or '')
+        uflat=re.sub(r"\s+",' ',utext)
+
+        menu_map={}
+        marks=list(re.finditer(r"([①②③④⑤⑥])", uflat))
+        for i,m in enumerate(marks):
+            num=m.group(1)
+            if num in menu_map: continue
+            end=marks[i+1].start() if i+1 < len(marks) else len(uflat)
+            piece=_kagoshima_clean_menu_piece(uflat[m.end():end])
+            # Keep only the short menu-name prefix; ingredient prose starts later.
+            piece=re.split(r"\s{2,}|①|②|③|④|⑤|⑥",piece)[0].strip()
+            if piece and len(piece)<=45:
+                menu_map[num]=piece
+
+        # If text order is odd, inspect visual lines in upper region.
+        if len(menu_map)<2:
+            words=upper.extract_words(x_tolerance=1,y_tolerance=2,keep_blank_chars=False)
+            lines=[]
+            for w in sorted(words,key=lambda z:(float(z['top']),float(z['x0']))):
+                top=float(w['top'])
+                if not lines or abs(lines[-1][0]-top)>3:
+                    lines.append([top,[w]])
+                else:
+                    lines[-1][1].append(w)
+            joined=' '.join(' '.join(_jp_digits(str(w['text'])) for w in sorted(ws,key=lambda z:float(z['x0']))) for _,ws in lines)
+            ms=list(re.finditer(r"([①②③④⑤⑥])",joined))
+            for i,m in enumerate(ms):
+                num=m.group(1)
+                if num in menu_map: continue
+                end=ms[i+1].start() if i+1<len(ms) else len(joined)
+                piece=_kagoshima_clean_menu_piece(joined[m.end():end])
+                if piece and len(piece)<=45:
+                    menu_map[num]=piece
+
+        if not any('ぎゅうにゅう' in v or '牛乳' in v for v in menu_map.values()):
+            menu_map.setdefault('①','牛乳')
+        if len(menu_map)<2:
+            raise RuntimeError('鹿児島市PDFで対象日の献立名を抽出できませんでした。')
+
+        full=_jp_digits(cell.extract_text(x_tolerance=1,y_tolerance=2) or '')
+        nutrition={'energy_kcal':None,'protein_g':None}
+        nm=re.search(r"([0-9]{3,4})\s*kcal.{0,35}?たんぱく質\s*([0-9.]+)\s*g",full,re.S|re.I)
+        if nm:
+            nutrition={'energy_kcal':float(nm.group(1)),'protein_g':float(nm.group(2))}
+
+        # Best-effort ingredient association from lower text by circled number.
+        ingredients_by_num={k:[] for k in menu_map}
+        for ln in [norm(x) for x in full.splitlines() if norm(x)]:
+            ms=list(re.finditer(r"([①②③④⑤⑥])",ln))
+            for i,m in enumerate(ms):
+                num=m.group(1)
+                if num not in ingredients_by_num: continue
+                end=ms[i+1].start() if i+1<len(ms) else len(ln)
+                body=norm(ln[m.end():end])
+                if not body or body==menu_map.get(num): continue
+                for token in re.split(r"[　\s]+",body):
+                    token=token.strip('、,・()（）')
+                    if token and len(token)<=30 and not re.fullmatch(r"\d+(?:\.\d+)?|kcal|g",token,re.I):
+                        if token not in ingredients_by_num[num] and token not in menu_map.get(num,''):
+                            ingredients_by_num[num].append(token)
+
+        circled='①②③④⑤⑥'
+        dishes=[]
+        for num in sorted(menu_map,key=lambda x:circled.index(x)):
+            name=menu_map[num]
+            dishes.append({'name':name,'category':category_for(name),'ingredients':[{'name':x,'amount':None,'unit':None,'origin':None} for x in ingredients_by_num.get(num,[])[:24]],'nutrition':{},'nutrition_scope':'料理別の栄養値は公式資料で未公表','number':num})
+        return dishes,nutrition,{}
+
+
+
 # ---------- Meal loading ----------
 
 def load_meal(city_code: str, target: date, variant: str) -> dict:
