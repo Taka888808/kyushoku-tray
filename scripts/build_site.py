@@ -76,6 +76,24 @@ def main():
                     meal = build_one(city, variant, target)
                 write_json(out_path, meal)
                 succeeded += 1
+            except pipeline.MenuUnavailable as exc:
+                msg = str(exc)
+                print(f"INFO {city}/{variant}: {msg}", flush=True)
+                write_json(out_path, {
+                    "ok": True,
+                    "available": False,
+                    "city": pipeline.CITY_LABEL.get(city, city),
+                    "city_code": city,
+                    "variant_code": variant,
+                    "date": target.isoformat(),
+                    "dishes": [],
+                    "meal_nutrition": {},
+                    "monthly_nutrition": {},
+                    "message": msg,
+                    "source_page": pipeline.SOURCES.get(city),
+                    "built_at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds"),
+                })
+                succeeded += 1
             except Exception as exc:
                 msg = str(exc)
                 print(f"ERROR {city}/{variant}: {msg}", flush=True)
