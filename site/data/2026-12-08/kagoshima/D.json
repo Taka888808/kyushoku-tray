@@ -4,7 +4,7 @@
   "city_code": "kagoshima",
   "variant_code": "D",
   "date": "2026-12-08",
-  "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+  "error": "Bounding box (0, 0, 184.401504, 89.85183094000004) is entirely outside parent page bounding box (235.644184, 400.9119089999999, 420.045688, 665.182)",
   "source_page": "https://www.city.kagoshima.lg.jp/kyoiku/kyoiku/kyusyokucent/20170601/kondate/tyutanikondate.html",
-  "built_at": "2026-12-08T14:26:33+09:00"
+  "built_at": "2026-12-08T14:36:37+09:00"
 }

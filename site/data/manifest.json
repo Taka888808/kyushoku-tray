@@ -3,47 +3,47 @@
     "2026-12-08"
   ],
   "latest": "2026-12-08",
-  "last_build": "2026-12-08T14:26:38+09:00",
+  "last_build": "2026-12-08T14:36:40+09:00",
   "errors": [
     {
       "city": "kawasaki",
       "variant": "elementary-A",
-      "error": "川崎市の対象日の献立を抽出できませんでした。"
+      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
     },
     {
       "city": "kawasaki",
       "variant": "elementary-B",
-      "error": "川崎市の対象日の献立を抽出できませんでした。"
+      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
     },
     {
       "city": "kawasaki",
       "variant": "elementary-C",
-      "error": "川崎市の対象日の献立を抽出できませんでした。"
+      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
     },
     {
       "city": "kagoshima",
       "variant": "A",
-      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+      "error": "Bounding box (0, 0, 186.70237599999996, 90.88300708000004) is entirely outside parent page bounding box (238.54054599999995, 402.33043399999997, 425.2429219999999, 669.6333960000001)"
     },
     {
       "city": "kagoshima",
       "variant": "B",
-      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+      "error": "Bounding box (0, 0, 186.70237599999996, 90.88300708000004) is entirely outside parent page bounding box (238.54054599999995, 402.33043399999997, 425.2429219999999, 669.6333960000001)"
     },
     {
       "city": "kagoshima",
       "variant": "C",
-      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+      "error": "Bounding box (0, 0, 184.401504, 89.85183094000004) is entirely outside parent page bounding box (235.644184, 400.9119089999999, 420.045688, 665.182)"
     },
     {
       "city": "kagoshima",
       "variant": "D",
-      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+      "error": "Bounding box (0, 0, 184.401504, 89.85183094000004) is entirely outside parent page bounding box (235.644184, 400.9119089999999, 420.045688, 665.182)"
     },
     {
       "city": "kagoshima",
       "variant": "E",
-      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+      "error": "Bounding box (0, 0, 184.401504, 89.85183094000004) is entirely outside parent page bounding box (235.644184, 400.9119089999999, 420.045688, 665.182)"
     }
   ]
 }
