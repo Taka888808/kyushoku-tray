@@ -17,6 +17,7 @@ import pdfplumber
 import requests
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
+from openpyxl.utils.datetime import from_excel
 from PIL import Image, ImageDraw, ImageFont
 
 try:
@@ -151,27 +152,81 @@ def with_image_urls(meal: dict, city_code: str, variant_code: str) -> dict:
 
 
 def parse_date_cell(v, target_year: int | None = None, target_month: int | None = None):
-    """Parse the various date formats used by municipal spreadsheets.
+    """Parse municipal spreadsheet dates very defensively.
 
-    Kawasaki sometimes stores only the day number (e.g. 7 / "7日") in the
-    提供日 column, so target_month is used to reconstruct the full date.
+    Handles normal Excel dates, Excel serials, YYYYMMDD, Japanese era dates,
+    month/day strings with weekdays, and day-only values such as ``8日``.
     """
-    if isinstance(v, datetime): return v.date()
-    if isinstance(v, date): return v
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+
     if isinstance(v, (int, float)) and not isinstance(v, bool):
-        d = int(v)
-        if 1 <= d <= 31 and target_year and target_month:
-            try: return date(target_year, target_month, d)
-            except ValueError: return None
-    s = norm(v)
-    m = re.search(r"(?:(\d{4})[./年-])?(\d{1,2})[./月-](\d{1,2})", s)
+        n = float(v)
+        # Excel serial date
+        if 30000 <= n <= 80000:
+            try:
+                x = from_excel(n)
+                return x.date() if isinstance(x, datetime) else x
+            except Exception:
+                pass
+        # YYYYMMDD numeric
+        ni = int(n)
+        if 19000101 <= ni <= 29991231:
+            try:
+                return datetime.strptime(str(ni), "%Y%m%d").date()
+            except Exception:
+                pass
+        # day only
+        if 1 <= ni <= 31 and target_year and target_month:
+            try:
+                return date(target_year, target_month, ni)
+            except ValueError:
+                return None
+
+    s = _jp_digits(norm(v))
+    s = s.replace("（", "(").replace("）", ")")
+    s = re.sub(r"\([^)]*[月火水木金土日][^)]*\)", "", s)
+
+    # Reiwa year: 令和8年12月8日
+    m = re.search(r"令和\s*(\d+)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?", s)
     if m:
-        y = int(m.group(1) or target_year or date.today().year)
-        return date(y, int(m.group(2)), int(m.group(3)))
-    m = re.fullmatch(r"(\d{1,2})\s*日?", s)
+        try:
+            return date(2018 + int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+
+    # 2026/12/8, 2026-12-8, 2026年12月8日
+    m = re.search(r"(\d{4})\s*[./年-]\s*(\d{1,2})\s*[./月-]\s*(\d{1,2})", s)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+
+    # 12/8, 12月8日
+    m = re.search(r"(\d{1,2})\s*[./月-]\s*(\d{1,2})\s*日?", s)
+    if m and target_year:
+        try:
+            return date(target_year, int(m.group(1)), int(m.group(2)))
+        except ValueError:
+            return None
+
+    # 20261208 string
+    if re.fullmatch(r"\d{8}", s):
+        try:
+            return datetime.strptime(s, "%Y%m%d").date()
+        except Exception:
+            pass
+
+    # 8 / 8日 / 8(火)
+    m = re.fullmatch(r"\s*(\d{1,2})\s*日?\s*", s)
     if m and target_year and target_month:
-        try: return date(target_year, target_month, int(m.group(1)))
-        except ValueError: return None
+        try:
+            return date(target_year, target_month, int(m.group(1)))
+        except ValueError:
+            return None
     return None
 
 
@@ -249,74 +304,124 @@ def parse_origin_pdf(data: bytes) -> dict[str, str]:
 
 def kawasaki_menu(target: date, variant: str) -> dict:
     xlsx_url = kawasaki_xlsx_url(target)
-    wb = load_workbook(io.BytesIO(http_get(xlsx_url).content), data_only=True, read_only=True)
+    raw = http_get(xlsx_url).content
+    wb = load_workbook(io.BytesIO(raw), data_only=True, read_only=False)
     code = variant.split("-")[-1].upper() if variant else "B"
-    preferred = [ws for ws in wb.worksheets if code in ws.title.upper()]
-    sheets = preferred + [ws for ws in wb.worksheets if ws not in preferred]
 
-    dishes: dict[str, dict] = {}
-    meal_energy = meal_protein = None
+    def sheet_score(ws):
+        t = _jp_digits(norm(ws.title)).upper()
+        score = 0
+        if re.search(rf"(^|[^A-Z]){re.escape(code)}([^A-Z]|$)", t): score += 20
+        if f"{code}地区" in t: score += 30
+        if "小学校" in t: score += 5
+        return score
+
+    sheets = sorted(wb.worksheets, key=sheet_score, reverse=True)
+    best = None
+
     for ws in sheets:
         rows = list(ws.iter_rows(values_only=True))
-        header_i = None
         cols = {}
-        for i, row in enumerate(rows[:40]):
-            vals = [norm(v) for v in row]
+        header_i = None
+        # Headers may be split across two rows / contain newlines.
+        for i, row in enumerate(rows[:100]):
+            vals = [norm(v).replace(" ", "") for v in row]
             for j, v in enumerate(vals):
-                if "提供日" in v or v == "日付": cols.setdefault("date", j)
-                if "献立名" in v: cols.setdefault("menu", j)
-                if "使用食材名" in v or "食材名" in v: cols.setdefault("ingredient", j)
-                if "使用食材量" in v or "使用量" in v: cols.setdefault("amount", j)
+                if any(x in v for x in ["提供日", "提供年月日", "日付"]): cols.setdefault("date", j)
+                if "献立名" in v or v == "献立": cols.setdefault("menu", j)
+                if any(x in v for x in ["使用食材名", "食材名", "食品名"]): cols.setdefault("ingredient", j)
+                if any(x in v for x in ["使用食材量", "使用量", "分量"]): cols.setdefault("amount", j)
                 if "エネルギー" in v: cols.setdefault("energy", j)
                 if "たんぱく質" in v or "タンパク質" in v: cols.setdefault("protein", j)
+                if "地区" in v or "献立区分" in v: cols.setdefault("district", j)
             if "date" in cols and "menu" in cols:
-                header_i = i; break
+                header_i = i
+                break
         if header_i is None:
             continue
+
+        dishes: dict[str, dict] = {}
+        meal_energy = None
+        meal_protein = None
         current_date = None
         current_menu = None
-        for row in rows[header_i+1:]:
+        current_district = None
+
+        for row in rows[header_i + 1:]:
+            # Propagate merged/blank cells downward.
+            if cols.get("district") is not None and cols["district"] < len(row) and row[cols["district"]] not in (None, ""):
+                current_district = norm(row[cols["district"]]).upper()
             if cols["date"] < len(row) and row[cols["date"]] not in (None, ""):
                 current_date = parse_date_cell(row[cols["date"]], target.year, target.month)
             if cols["menu"] < len(row) and row[cols["menu"]] not in (None, ""):
                 current_menu = norm(row[cols["menu"]])
+
             if current_date != target or not current_menu:
                 continue
+            if current_district:
+                dk = _jp_digits(current_district).replace(" ", "")
+                # Filter only when the sheet explicitly has a district/plan column.
+                if re.search(r"[ABC]", dk) and code not in dk:
+                    continue
+
             d = dishes.setdefault(current_menu, {
-                "name": current_menu, "category": category_for(current_menu), "ingredients": [],
-                "nutrition": {}, "nutrition_scope": "料理別の公式値"
+                "name": current_menu,
+                "category": category_for(current_menu),
+                "ingredients": [],
+                "nutrition": {},
+                "nutrition_scope": "料理別の栄養値は公式オープンデータでは献立全体値と区別できない場合があります"
             })
+
             if "ingredient" in cols and cols["ingredient"] < len(row):
                 ing = norm(row[cols["ingredient"]])
                 if ing:
                     amount = row[cols["amount"]] if "amount" in cols and cols["amount"] < len(row) else None
-                    d["ingredients"].append({"name": ing, "amount": amount, "unit": "g" if isinstance(amount,(int,float)) else None, "origin": None})
-            if "energy" in cols and cols["energy"] < len(row) and row[cols["energy"]] not in (None, ""):
-                try: d["nutrition"]["energy_kcal"] = float(row[cols["energy"]])
-                except Exception: pass
-            if "protein" in cols and cols["protein"] < len(row) and row[cols["protein"]] not in (None, ""):
-                try: d["nutrition"]["protein_g"] = float(row[cols["protein"]])
-                except Exception: pass
-        if dishes:
-            break
+                    # Avoid duplicate ingredient rows created by merged-cell layouts.
+                    sig = (ing, str(amount))
+                    seen = {(x.get("name"), str(x.get("amount"))) for x in d["ingredients"]}
+                    if sig not in seen:
+                        d["ingredients"].append({
+                            "name": ing,
+                            "amount": amount,
+                            "unit": "g" if isinstance(amount, (int, float)) else None,
+                            "origin": None,
+                        })
 
-    if not dishes:
+            if "energy" in cols and cols["energy"] < len(row) and row[cols["energy"]] not in (None, ""):
+                try:
+                    v = float(row[cols["energy"]])
+                    if meal_energy is None: meal_energy = v
+                except Exception:
+                    pass
+            if "protein" in cols and cols["protein"] < len(row) and row[cols["protein"]] not in (None, ""):
+                try:
+                    v = float(row[cols["protein"]])
+                    if meal_protein is None: meal_protein = v
+                except Exception:
+                    pass
+
+        if dishes:
+            candidate = (sheet_score(ws), dishes, meal_energy, meal_protein)
+            if best is None or candidate[0] > best[0]:
+                best = candidate
+            if sheet_score(ws) >= 20:
+                break
+
+    if not best:
         raise RuntimeError("川崎市の対象日の献立を抽出できませんでした。")
 
+    _, dishes, meal_energy, meal_protein = best
     origins, origin_source = kawasaki_origin_map(target)
     for d in dishes.values():
         for ing in d["ingredients"]:
             ing["origin"] = origins.get(norm_key(ing["name"]))
-        if d["nutrition"].get("energy_kcal"):
-            meal_energy = (meal_energy or 0) + d["nutrition"]["energy_kcal"]
-        if d["nutrition"].get("protein_g"):
-            meal_protein = (meal_protein or 0) + d["nutrition"]["protein_g"]
 
     label = {"A":"小学校 A地区（川崎区・中原区）","B":"小学校 B地区（幸区・多摩区・麻生区）","C":"小学校 C地区（高津区・宮前区）"}.get(code, variant)
     return {
         "city":"川崎市", "variant":label, "date":target.isoformat(), "dishes":list(dishes.values()),
         "meal_nutrition":{"energy_kcal": meal_energy, "protein_g": meal_protein}, "monthly_nutrition":{},
-        "source_url":xlsx_url, "origin_source_url":origin_source, "updated_at":datetime.now().isoformat(timespec="seconds")
+        "source_url":xlsx_url, "origin_source_url":origin_source,
+        "updated_at":datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")
     }
 
 
@@ -456,79 +561,171 @@ def split_numbered(text: str):
 def kagoshima_parse_pdf(data: bytes, target: date) -> tuple[list[dict], dict, dict[str,str]]:
     if target.weekday() >= 5:
         raise MenuUnavailable("土日で給食はありません。")
+
     circled = "①②③④⑤⑥"
+
+    def clean_name(x: str) -> str:
+        x = _jp_digits(norm(x))
+        x = re.sub(r"^\d{1,2}\s*", "", x)
+        x = re.sub(r"\s+", " ", x).strip(" ・　")
+        x = re.sub(r"エネルギー.*$", "", x).strip()
+        return x
+
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         p = pdf.pages[0]
-        words = p.extract_words(x_tolerance=1, y_tolerance=2, keep_blank_chars=False)
         W, H = float(p.width), float(p.height)
-        weekday = target.weekday()
+        words = p.extract_words(x_tolerance=1, y_tolerance=2, keep_blank_chars=False)
+        weekday = target.weekday()  # Mon=0 ... Fri=4
+
+        # The official sheet is a five-column calendar. Find the target day in
+        # the correct weekday column, not merely the first matching number.
         grid_left, grid_right = 0.045 * W, 0.955 * W
         cell_w = (grid_right - grid_left) / 5.0
         expected_x = grid_left + (weekday + 0.5) * cell_w
-        day_candidates = []
+        candidates = []
         for w in words:
             t = _jp_digits(w.get("text", "")).strip()
-            if t == str(target.day) and float(w.get("top", H)) < H * 0.72:
-                cx = (float(w["x0"]) + float(w["x1"])) / 2
-                score = abs(cx - expected_x) + 0.03 * float(w["top"])
-                day_candidates.append((score, w))
-        if not day_candidates:
-            raise MenuUnavailable("鹿児島市PDFに対象日の給食が見つかりません。")
-        anchor = min(day_candidates, key=lambda x: x[0])[1]
-
-        x0 = grid_left + weekday * cell_w
-        x1 = x0 + cell_w
-        y0 = max(0.0, float(anchor["top"]) - 6.0)
-        sep_candidates = []
-        for ln in getattr(p, "lines", []) or []:
-            lx0, lx1 = float(ln.get("x0", 0)), float(ln.get("x1", 0))
-            top = float(ln.get("top", ln.get("y0", 0)))
-            if top <= float(anchor["top"]) + 8 or top >= float(anchor["top"]) + H * 0.16:
+            if t != str(target.day):
                 continue
-            if min(lx0, lx1) <= x0 + 10 and max(lx0, lx1) >= x1 - 10:
-                sep_candidates.append(top)
-        menu_bottom = min(sep_candidates) if sep_candidates else min(H, y0 + H * 0.115)
-        menu_crop = p.crop((max(0,x0+2), y0, min(W,x1-2), menu_bottom))
-        menu_text = _jp_digits(menu_crop.extract_text(x_tolerance=1, y_tolerance=2, layout=True) or "")
-        if sum(menu_text.count(c) for c in circled) < 2:
-            menu_crop = p.crop((max(0,x0+2), y0, min(W,x1-2), min(H, y0 + H * 0.15)))
-            menu_text = _jp_digits(menu_crop.extract_text(x_tolerance=1, y_tolerance=2, layout=True) or "")
+            cx = (float(w["x0"]) + float(w["x1"])) / 2
+            # Day numbers live in the upper ~70% of the calendar grid.
+            if float(w["top"]) > H * 0.72:
+                continue
+            if abs(cx - expected_x) > cell_w * 0.55:
+                continue
+            # Prefer larger type and proximity to weekday-column center.
+            height = max(1.0, float(w.get("bottom", 0)) - float(w.get("top", 0)))
+            score = abs(cx - expected_x) - height * 1.5
+            candidates.append((score, w))
+        if not candidates:
+            raise MenuUnavailable("鹿児島市PDFに対象日の給食が見つかりません。")
+        anchor = min(candidates, key=lambda x: x[0])[1]
+        ax_top = float(anchor["top"])
 
-        parts = []
-        matches = list(re.finditer(r"([①②③④⑤⑥])", menu_text))
-        for i, m in enumerate(matches):
-            end = matches[i+1].start() if i+1 < len(matches) else len(menu_text)
-            body = re.sub(r"\s+", " ", menu_text[m.end():end]).strip(" ・　")
-            body = re.sub(r"\b\d{3}\s*kcal.*$", "", body, flags=re.I).strip()
-            if body and len(body) <= 60:
-                parts.append((m.group(1), body))
-        menu_number_to_name = {}
-        for num, name in parts:
-            if num not in menu_number_to_name and name:
-                menu_number_to_name[num] = name
-        if len(menu_number_to_name) < 2:
-            raise RuntimeError("鹿児島市PDFで対象日の献立名を抽出できませんでした。")
+        # Use fixed weekday column bounds; these match the printed five-column grid.
+        x0 = grid_left + weekday * cell_w + 1
+        x1 = grid_left + (weekday + 1) * cell_w - 1
 
-        same_col_next = []
-        ax = (float(anchor["x0"]) + float(anchor["x1"])) / 2
+        # The next same-weekday date marks the bottom of this week's cell.
+        next_tops = []
         for w in words:
             t = _jp_digits(w.get("text", "")).strip()
             if not re.fullmatch(r"\d{1,2}", t):
                 continue
             cx = (float(w["x0"]) + float(w["x1"])) / 2
-            if abs(cx - ax) < cell_w * 0.22 and float(w["top"]) > float(anchor["top"]) + 20:
-                same_col_next.append(float(w["top"]))
-        cell_bottom = min(same_col_next) - 4 if same_col_next else min(H * 0.76, y0 + H * 0.19)
-        cell_text = p.crop((max(0,x0+2), y0, min(W,x1-2), max(menu_bottom+10, cell_bottom))).extract_text(x_tolerance=1, y_tolerance=2, layout=True) or ""
+            if abs(cx - expected_x) <= cell_w * 0.35 and float(w["top"]) > ax_top + 18:
+                try:
+                    n = int(t)
+                except Exception:
+                    continue
+                if n > target.day:
+                    next_tops.append(float(w["top"]))
+        cell_bottom = min(next_tops) - 4 if next_tops else min(H * 0.79, ax_top + H * 0.20)
+        if cell_bottom <= ax_top + 40:
+            cell_bottom = min(H * 0.79, ax_top + H * 0.20)
+
+        cell = p.crop((max(0, x0), max(0, ax_top - 5), min(W, x1), min(H, cell_bottom)))
+        cwords = cell.extract_words(x_tolerance=1, y_tolerance=2, keep_blank_chars=False)
+
+        # Group words into visual lines.  Menu names occupy the top part of the cell.
+        line_groups = []
+        for w in sorted(cwords, key=lambda z: (float(z["top"]), float(z["x0"]))):
+            top = float(w["top"])
+            if not line_groups or abs(line_groups[-1][0] - top) > 3.2:
+                line_groups.append([top, [w]])
+            else:
+                line_groups[-1][1].append(w)
+        lines = []
+        for top, ws in line_groups:
+            txt = " ".join(_jp_digits(str(w["text"])) for w in sorted(ws, key=lambda z: float(z["x0"])))
+            lines.append((top, norm(txt)))
+
+        # Extract menu numbers/names before the ingredient-category section begins.
+        menu_map: dict[str, str] = {}
+        last_num = None
+        menu_limit = (cell_bottom - ax_top) * 0.34 + (ax_top - 5)
+        for top, txt in lines:
+            if top > menu_limit and len(menu_map) >= 2:
+                break
+            if re.search(r"おもに|体を|体の調子|エネルギーの|調味料", txt) and len(menu_map) >= 2:
+                break
+            matches = list(re.finditer(r"([①②③④⑤⑥])", txt))
+            if matches:
+                for i, m in enumerate(matches):
+                    end = matches[i+1].start() if i + 1 < len(matches) else len(txt)
+                    name = clean_name(txt[m.end():end])
+                    if name:
+                        num = m.group(1)
+                        if num not in menu_map:
+                            menu_map[num] = name
+                        elif len(name) > len(menu_map[num]) and len(menu_map[num]) < 4:
+                            menu_map[num] += name
+                        last_num = num
+            elif last_num and txt and not re.search(r"^\d{1,2}$|kcal|たんぱく質", txt, re.I):
+                # wrapped dish name continuation, e.g. ③ ... / ちゅうかに
+                if len(menu_map.get(last_num, "")) < 35 and len(txt) <= 24:
+                    menu_map[last_num] = clean_name(menu_map[last_num] + txt)
+
+        # If a line has two numbered dishes and wraps, remove obvious category prose.
+        menu_map = {k: clean_name(v) for k, v in menu_map.items() if clean_name(v)}
+        if len(menu_map) < 2:
+            # Fallback: use text from the upper 45% of the cell and split by circled numbers.
+            upper = p.crop((max(0, x0), max(0, ax_top - 5), min(W, x1), min(H, ax_top + (cell_bottom-ax_top)*0.45)))
+            text = _jp_digits(upper.extract_text(x_tolerance=1, y_tolerance=2) or "")
+            ms = list(re.finditer(r"([①②③④⑤⑥])", text))
+            for i, m in enumerate(ms):
+                end = ms[i+1].start() if i+1 < len(ms) else len(text)
+                body = clean_name(text[m.end():end].split("\n")[0])
+                if body and len(body) <= 40:
+                    menu_map.setdefault(m.group(1), body)
+        if len(menu_map) < 2:
+            raise RuntimeError("鹿児島市PDFで対象日の献立名を抽出できませんでした。")
+
+        # Nutrition is printed near the bottom of each day cell.
+        cell_text = _jp_digits(cell.extract_text(x_tolerance=1, y_tolerance=2) or "")
         nutrition = {"energy_kcal": None, "protein_g": None}
-        nm = re.search(r"(\d{3})\s*kcal\s*たんぱく質\s*([\d.]+)\s*g", _jp_digits(cell_text), re.S)
+        nm = re.search(r"(\d{3})\s*kcal\s*たんぱく質\s*([\d.]+)\s*g", cell_text, re.S | re.I)
+        if not nm:
+            nm = re.search(r"エネルギー\s*(\d{3}).{0,30}?たんぱく質\s*([\d.]+)", cell_text, re.S)
         if nm:
             nutrition = {"energy_kcal": float(nm.group(1)), "protein_g": float(nm.group(2))}
 
+        # Collect official ingredient names associated with each circled menu number.
+        ingredients_by_num = {n: [] for n in menu_map}
+        for top, txt in lines:
+            if top <= menu_limit:
+                continue
+            if "エネルギー" in txt and "kcal" in txt.lower():
+                continue
+            ms = list(re.finditer(r"([①②③④⑤⑥])", txt))
+            for i, m in enumerate(ms):
+                num = m.group(1)
+                if num not in ingredients_by_num:
+                    continue
+                end = ms[i+1].start() if i+1 < len(ms) else len(txt)
+                body = norm(txt[m.end():end])
+                body = re.sub(r"^(おもに|調味料)\s*", "", body)
+                if not body or len(body) > 120:
+                    continue
+                # Keep official ingredient phrases; amounts are not published in this sheet.
+                for token in re.split(r"[　\s]+", body):
+                    token = token.strip("、,・()（）")
+                    if token and len(token) <= 30 and not re.fullmatch(r"\d+(?:\.\d+)?", token):
+                        if token not in ingredients_by_num[num]:
+                            ingredients_by_num[num].append(token)
+
         dishes = []
-        for num in sorted(menu_number_to_name, key=lambda x: circled.index(x)):
-            name = menu_number_to_name[num]
-            dishes.append({"name": name, "category": category_for(name), "ingredients": [], "nutrition": {}, "nutrition_scope": "料理別の栄養値は公式資料で未公表", "number": num})
+        for num in sorted(menu_map, key=lambda x: circled.index(x)):
+            name = menu_map[num]
+            ingredients = [{"name": x, "amount": None, "unit": None, "origin": None} for x in ingredients_by_num.get(num, [])[:30]]
+            dishes.append({
+                "name": name,
+                "category": category_for(name),
+                "ingredients": ingredients,
+                "nutrition": {},
+                "nutrition_scope": "料理別の栄養値は公式資料で未公表",
+                "number": num,
+            })
         return dishes, nutrition, {}
 
 
