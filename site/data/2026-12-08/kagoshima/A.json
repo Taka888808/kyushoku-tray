@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "city": "鹿児島市",
+  "city_code": "kagoshima",
+  "variant_code": "A",
+  "date": "2026-12-08",
+  "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+  "source_page": "https://www.city.kagoshima.lg.jp/kyoiku/kyoiku/kyusyokucent/20170601/kondate/tyutanikondate.html",
+  "built_at": "2026-12-08T14:09:18+09:00"
+}

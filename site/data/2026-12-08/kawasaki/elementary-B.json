@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "city": "川崎市",
+  "city_code": "kawasaki",
+  "variant_code": "elementary-B",
+  "date": "2026-12-08",
+  "error": "川崎市の対象日の献立を抽出できませんでした。",
+  "source_page": "https://www.city.kawasaki.jp/880/page/0000087526.html",
+  "built_at": "2026-12-08T14:09:06+09:00"
+}
