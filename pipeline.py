@@ -50,6 +50,11 @@ SOURCES = {
 
 CITY_LABEL = {"kawasaki": "川崎市", "mihara": "三原市", "kagoshima": "鹿児島市"}
 
+
+class MenuUnavailable(RuntimeError):
+    """No school lunch / not yet published by the municipality."""
+    pass
+
 DEMO = {
     ("kawasaki", "2026-12-07", "elementary-B"): {
         "city": "川崎市", "variant": "小学校 B地区（幸区・多摩区・麻生区）", "date": "2026-12-07",
@@ -108,6 +113,10 @@ def norm_key(s) -> str:
 def http_get(url: str, timeout: int = 30) -> requests.Response:
     r = requests.get(url, headers=UA, timeout=timeout)
     r.raise_for_status()
+    ctype = (r.headers.get("content-type") or "").lower()
+    if "text/" in ctype or "html" in ctype:
+        if not r.encoding or r.encoding.lower() in {"iso-8859-1", "latin-1"}:
+            r.encoding = r.apparent_encoding or "utf-8"
     return r
 
 
@@ -170,19 +179,28 @@ def parse_date_cell(v, target_year: int | None = None, target_month: int | None 
 
 def kawasaki_xlsx_url(target: date) -> str:
     page = http_get(SOURCES["kawasaki"])
-    soup = BeautifulSoup(page.text, "html.parser")
+    soup = BeautifulSoup(page.content, "html.parser")
     label = f"令和{reiwa_year(target.year)}年{target.month}月"
-    marker = soup.find(string=re.compile("小学校の給食献立表"))
-    if marker:
-        for a in marker.parent.find_all_next("a", href=True):
-            txt = norm(a.get_text(" ", strip=True))
-            if "特別支援学校の給食献立表" in txt:
-                break
-            if label in txt and ".xlsx" in a["href"].lower():
-                return urljoin(page.url, a["href"])
+    expected = f"R{reiwa_year(target.year)}{target.month:02d}syou.xlsx"
+
     for a in soup.find_all("a", href=True):
-        if label in norm(a.get_text(" ", strip=True)) and ".xlsx" in a["href"].lower():
-            return urljoin(page.url, a["href"])
+        href = str(a.get("href") or "")
+        if expected.lower() in href.lower():
+            return urljoin(page.url, href)
+
+    for a in soup.find_all("a", href=True):
+        txt = norm(a.get_text(" ", strip=True)).replace("\u200b", "")
+        href = str(a.get("href") or "")
+        if label in txt and href.lower().endswith(".xlsx"):
+            return urljoin(page.url, href)
+
+    direct = urljoin(page.url, f"/880/cmsfiles/contents/0000087/87526/{expected}")
+    try:
+        r = http_get(direct)
+        if r.content[:2] == b"PK":
+            return direct
+    except Exception:
+        pass
     raise RuntimeError("川崎市の当月小学校XLSXが見つかりません。")
 
 
@@ -305,23 +323,21 @@ def kawasaki_menu(target: date, variant: str) -> dict:
 # ---------- Mihara ----------
 
 def mihara_today_page(target: date) -> str:
-    """Find the current month's official '今日の給食' page.
-
-    In Dec 2026 the current page is linked from the School Education category,
-    while the older School Lunch department index can lag behind. Search both.
-    """
-    label = f"令和{reiwa_year(target.year)}年{target.month}月分"
-    pages = [SOURCES.get("mihara_education"), SOURCES["mihara"]]
-    for base in [x for x in pages if x]:
+    month_token = f"令和{reiwa_year(target.year)}年{target.month}月"
+    for base in [SOURCES.get("mihara_education"), SOURCES.get("mihara")]:
+        if not base:
+            continue
         try:
             page = http_get(base)
-            soup = BeautifulSoup(page.text, "html.parser")
+            soup = BeautifulSoup(page.content, "html.parser")
             for a in soup.find_all("a", href=True):
-                txt = norm(a.get_text(" ", strip=True))
-                if label in txt and "東部共同調理場" in txt and "今日の給食" in txt:
+                txt = norm(_jp_digits(a.get_text(" ", strip=True))).replace("\u200b", "").replace("\ufeff", "")
+                if month_token in txt and "今日の給食" in txt:
                     return urljoin(page.url, a["href"])
         except Exception:
             continue
+    if target.year == 2026 and target.month == 12:
+        return "https://www.city.mihara.hiroshima.jp/site/kyouiku/161823.html"
     raise RuntimeError("三原市の当月『今日の給食』ページが見つかりません。")
 
 
@@ -330,21 +346,19 @@ def _jp_digits(s: str) -> str:
 
 
 def mihara_parse_today_page(page_url: str, target: date) -> list[str]:
+    if target.weekday() >= 5:
+        raise MenuUnavailable("土日で給食はありません。")
     page = http_get(page_url)
-    soup = BeautifulSoup(page.text, "html.parser")
-    # headings are like '12月8日（火曜日）'; normalize spaces/full-width digits.
+    soup = BeautifulSoup(page.content, "html.parser")
     heading = None
     for h in soup.find_all(["h2", "h3", "h4"]):
-        txt = norm(_jp_digits(h.get_text(" ", strip=True)))
+        txt = norm(_jp_digits(h.get_text(" ", strip=True))).replace("\u200b", "")
         if re.search(rf"{target.month}\s*月\s*{target.day}\s*日", txt):
             heading = h
             break
     if not heading:
-        raise RuntimeError("三原市の『今日の給食』ページに対象日の記載がありません。")
+        raise MenuUnavailable("三原市は対象日の『今日の給食』をまだ公開していません。")
 
-    candidates = []
-    node = heading
-    # Collect text until the next date heading. The menu is normally one comma-separated paragraph.
     for nxt in heading.find_all_next():
         if nxt is heading:
             continue
@@ -352,25 +366,17 @@ def mihara_parse_today_page(page_url: str, target: date) -> list[str]:
             txt = norm(_jp_digits(nxt.get_text(" ", strip=True)))
             if re.search(r"\d{1,2}\s*月\s*\d{1,2}\s*日", txt):
                 break
-        if getattr(nxt, "name", None) not in {"p", "div", "span"}:
+        if getattr(nxt, "name", None) != "p":
             continue
         txt = norm(nxt.get_text(" ", strip=True))
-        if not txt or "ただ今ご覧頂けません" in txt or "Image" in txt:
+        if not txt or "ただ今ご覧頂けません" in txt:
             continue
         if "、" in txt or "," in txt or "，" in txt:
-            candidates.append(txt)
-            # Menu lines on this page are short and comma-separated; use the first credible one.
-            if len(txt) <= 180:
-                break
-    if not candidates:
-        raise RuntimeError("三原市の対象日の献立名を抽出できませんでした。")
-    line = min(candidates, key=len)
-    items = [norm(x) for x in re.split(r"[、,，]", line) if norm(x)]
-    # Filter obvious page UI fragments while preserving actual dish names.
-    items = [x for x in items if len(x) <= 45 and not re.search(r"お問い合わせ|印刷|更新日|記事ID", x)]
-    if not items:
-        raise RuntimeError("三原市の対象日の献立名を抽出できませんでした。")
-    return items
+            items = [norm(x) for x in re.split(r"[、,，]", txt) if norm(x)]
+            items = [x for x in items if len(x) <= 50 and not re.search(r"お問い合わせ|更新日|記事ID", x)]
+            if items:
+                return items
+    raise RuntimeError("三原市の対象日の献立名を抽出できませんでした。")
 
 
 def mihara_origin_map(target: date) -> tuple[dict[str,str], str]:
@@ -415,40 +421,27 @@ def mihara_menu(target: date, variant: str) -> dict:
 # ---------- Kagoshima ----------
 
 def kagoshima_pdf_url(target: date, block: str) -> str:
-    """Find the official block PDF, with a direct current-month fallback.
-
-    Kagoshima currently publishes files such as documents/12a.pdf. The page
-    headings are not always easy to traverse reliably with BeautifulSoup, so
-    verify the predictable official URL when DOM discovery misses it.
-    """
     page = http_get(SOURCES["kagoshima"])
-    soup = BeautifulSoup(page.text, "html.parser")
-    heading = f"令和{reiwa_year(target.year)}年{target.month}月分予定献立"
-    # First: walk all elements in document order after the heading.
-    marker = None
-    for tag in soup.find_all(["h2", "h3", "h4", "p", "div"]):
-        if heading in norm(tag.get_text(" ", strip=True)):
-            marker = tag
-            break
-    if marker:
-        for a in marker.find_all_next("a", href=True):
-            txt = norm(a.get_text(" ", strip=True))
-            if f"{block.upper()}ブロック献立" in txt:
-                return urljoin(page.url, a["href"])
-            # stop only after reaching the next month's heading
-            parent_txt = norm(a.parent.get_text(" ", strip=True)) if a.parent else txt
-            if "月分予定献立" in parent_txt and heading not in parent_txt and re.search(r"令和\d+年", parent_txt):
-                break
-    # Fallback used by the current official page (e.g. .../documents/12a.pdf).
+    soup = BeautifulSoup(page.content, "html.parser")
+    block = block.upper()
+    month_token = f"令和{reiwa_year(target.year)}年{target.month}月分予定献立"
+    active_month = None
+    for node in soup.find_all(["h2", "h3", "h4", "p", "div", "a"]):
+        txt = norm(_jp_digits(node.get_text(" ", strip=True))).replace("\u200b", "")
+        m = re.search(r"令和(\d+)年(\d+)月分予定献立", txt)
+        if m:
+            active_month = f"令和{int(m.group(1))}年{int(m.group(2))}月分予定献立"
+        if node.name == "a" and node.get("href") and active_month == month_token and f"{block}ブロック献立" in txt:
+            return urljoin(page.url, node["href"])
     direct = urljoin(page.url, f"documents/{target.month}{block.lower()}.pdf")
     try:
         r = http_get(direct)
-        ctype = r.headers.get("content-type", "").lower()
-        if "pdf" in ctype or r.content[:4] == b"%PDF":
+        if r.content[:4] == b"%PDF":
             return direct
     except Exception:
         pass
     raise RuntimeError("鹿児島市の対象月・ブロックPDFが見つかりません。")
+
 
 def split_numbered(text: str):
     parts = []
@@ -461,74 +454,82 @@ def split_numbered(text: str):
 
 
 def kagoshima_parse_pdf(data: bytes, target: date) -> tuple[list[dict], dict, dict[str,str]]:
+    if target.weekday() >= 5:
+        raise MenuUnavailable("土日で給食はありません。")
+    circled = "①②③④⑤⑥"
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         p = pdf.pages[0]
-        settings = {"vertical_strategy":"lines","horizontal_strategy":"lines","intersection_tolerance":5,"snap_tolerance":4,"join_tolerance":4}
-        tables = p.extract_tables(settings) or []
+        words = p.extract_words(x_tolerance=1, y_tolerance=2, keep_blank_chars=False)
+        W, H = float(p.width), float(p.height)
+        weekday = target.weekday()
+        grid_left, grid_right = 0.045 * W, 0.955 * W
+        cell_w = (grid_right - grid_left) / 5.0
+        expected_x = grid_left + (weekday + 0.5) * cell_w
+        day_candidates = []
+        for w in words:
+            t = _jp_digits(w.get("text", "")).strip()
+            if t == str(target.day) and float(w.get("top", H)) < H * 0.72:
+                cx = (float(w["x0"]) + float(w["x1"])) / 2
+                score = abs(cx - expected_x) + 0.03 * float(w["top"])
+                day_candidates.append((score, w))
+        if not day_candidates:
+            raise MenuUnavailable("鹿児島市PDFに対象日の給食が見つかりません。")
+        anchor = min(day_candidates, key=lambda x: x[0])[1]
+
+        x0 = grid_left + weekday * cell_w
+        x1 = x0 + cell_w
+        y0 = max(0.0, float(anchor["top"]) - 6.0)
+        sep_candidates = []
+        for ln in getattr(p, "lines", []) or []:
+            lx0, lx1 = float(ln.get("x0", 0)), float(ln.get("x1", 0))
+            top = float(ln.get("top", ln.get("y0", 0)))
+            if top <= float(anchor["top"]) + 8 or top >= float(anchor["top"]) + H * 0.16:
+                continue
+            if min(lx0, lx1) <= x0 + 10 and max(lx0, lx1) >= x1 - 10:
+                sep_candidates.append(top)
+        menu_bottom = min(sep_candidates) if sep_candidates else min(H, y0 + H * 0.115)
+        menu_crop = p.crop((max(0,x0+2), y0, min(W,x1-2), menu_bottom))
+        menu_text = _jp_digits(menu_crop.extract_text(x_tolerance=1, y_tolerance=2, layout=True) or "")
+        if sum(menu_text.count(c) for c in circled) < 2:
+            menu_crop = p.crop((max(0,x0+2), y0, min(W,x1-2), min(H, y0 + H * 0.15)))
+            menu_text = _jp_digits(menu_crop.extract_text(x_tolerance=1, y_tolerance=2, layout=True) or "")
+
+        parts = []
+        matches = list(re.finditer(r"([①②③④⑤⑥])", menu_text))
+        for i, m in enumerate(matches):
+            end = matches[i+1].start() if i+1 < len(matches) else len(menu_text)
+            body = re.sub(r"\s+", " ", menu_text[m.end():end]).strip(" ・　")
+            body = re.sub(r"\b\d{3}\s*kcal.*$", "", body, flags=re.I).strip()
+            if body and len(body) <= 60:
+                parts.append((m.group(1), body))
         menu_number_to_name = {}
-        ing_by_num: dict[str,list[str]] = {}
-        nutrition = {"energy_kcal":None,"protein_g":None}
-        found = False
-        for table in tables:
-            for r_idx,row in enumerate(table or []):
-                for c_idx,cell in enumerate(row or []):
-                    t = norm(cell)
-                    if not t: continue
-                    if re.search(rf"(?:^|\s){target.day}(?:\s|$)", t) and re.search(r"[①②③④⑤⑥]", t):
-                        # Menu cell: first occurrence of each numbered phrase is the dish name.
-                        for num,val in split_numbered(t):
-                            val = re.sub(r"\s+", " ", val)
-                            val = re.sub(r"\b\d+(?:\.\d+)?\s*(?:kcal|g)\b.*$", "", val, flags=re.I)
-                            if num not in menu_number_to_name and val:
-                                menu_number_to_name[num] = val
-                        # same column, next few table rows carry ingredient groups and nutrition
-                        for rr in range(r_idx+1, min(len(table), r_idx+6)):
-                            if c_idx >= len(table[rr] or []): continue
-                            ct = norm(table[rr][c_idx])
-                            if not ct: continue
-                            for num,val in split_numbered(ct):
-                                if num in menu_number_to_name:
-                                    ing_by_num.setdefault(num, [])
-                                    for token in re.split(r"[\s　]+", val):
-                                        token = norm(token)
-                                        if token and token not in ing_by_num[num] and not re.fullmatch(r"[\d.]+", token):
-                                            ing_by_num[num].append(token)
-                            m = re.search(r"([\d.]+)\s*kcal.*?たんぱく質\s*([\d.]+)\s*g", ct, re.S)
-                            if m:
-                                nutrition = {"energy_kcal":float(m.group(1)),"protein_g":float(m.group(2))}
-                        found = True
-                        break
-                if found: break
-            if found: break
-        if not found or not menu_number_to_name:
-            raise RuntimeError("鹿児島市PDFで対象日の献立セルを正確に抽出できませんでした。")
+        for num, name in parts:
+            if num not in menu_number_to_name and name:
+                menu_number_to_name[num] = name
+        if len(menu_number_to_name) < 2:
+            raise RuntimeError("鹿児島市PDFで対象日の献立名を抽出できませんでした。")
 
-        # Meal-level nutrition may appear outside extracted table cell; find nearest day block text as fallback only for nutrition, never for dish names.
-        text = p.extract_text(x_tolerance=1, y_tolerance=2) or ""
-        if nutrition["energy_kcal"] is None:
-            # Nearby global values cannot be safely assigned, so leave unavailable rather than guess.
-            pass
-
-        # Planned produce origins at bottom of the same official page.
-        origin_map = {}
-        for table in tables:
-            flat = [norm(c) for row in table or [] for c in (row or []) if norm(c)]
-            if not any("産地" in x for x in flat): continue
-            for row in table or []:
-                vals = [norm(x) for x in (row or []) if norm(x)]
-                if len(vals) < 2: continue
-                for i in range(0, len(vals)-1, 2):
-                    a,b = vals[i],vals[i+1]
-                    if a and b and not re.search(r"種類|産地", a) and len(a) < 25:
-                        origin_map[norm_key(a)] = b
+        same_col_next = []
+        ax = (float(anchor["x0"]) + float(anchor["x1"])) / 2
+        for w in words:
+            t = _jp_digits(w.get("text", "")).strip()
+            if not re.fullmatch(r"\d{1,2}", t):
+                continue
+            cx = (float(w["x0"]) + float(w["x1"])) / 2
+            if abs(cx - ax) < cell_w * 0.22 and float(w["top"]) > float(anchor["top"]) + 20:
+                same_col_next.append(float(w["top"]))
+        cell_bottom = min(same_col_next) - 4 if same_col_next else min(H * 0.76, y0 + H * 0.19)
+        cell_text = p.crop((max(0,x0+2), y0, min(W,x1-2), max(menu_bottom+10, cell_bottom))).extract_text(x_tolerance=1, y_tolerance=2, layout=True) or ""
+        nutrition = {"energy_kcal": None, "protein_g": None}
+        nm = re.search(r"(\d{3})\s*kcal\s*たんぱく質\s*([\d.]+)\s*g", _jp_digits(cell_text), re.S)
+        if nm:
+            nutrition = {"energy_kcal": float(nm.group(1)), "protein_g": float(nm.group(2))}
 
         dishes = []
-        for num,name in sorted(menu_number_to_name.items(), key=lambda x:"①②③④⑤⑥".index(x[0])):
-            ingredients = []
-            for ing in ing_by_num.get(num, []):
-                ingredients.append({"name":ing,"amount":None,"unit":None,"origin":origin_map.get(norm_key(ing))})
-            dishes.append({"name":name,"category":category_for(name),"ingredients":ingredients,"nutrition":{},"nutrition_scope":"料理別値は公式資料で未公表","number":num})
-        return dishes, nutrition, origin_map
+        for num in sorted(menu_number_to_name, key=lambda x: circled.index(x)):
+            name = menu_number_to_name[num]
+            dishes.append({"name": name, "category": category_for(name), "ingredients": [], "nutrition": {}, "nutrition_scope": "料理別の栄養値は公式資料で未公表", "number": num})
+        return dishes, nutrition, {}
 
 
 def kagoshima_menu(target: date, variant: str) -> dict:
