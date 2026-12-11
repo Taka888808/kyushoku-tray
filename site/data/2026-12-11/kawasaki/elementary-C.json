@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "city": "川崎市",
+  "city_code": "kawasaki",
+  "variant_code": "elementary-C",
+  "date": "2026-12-11",
+  "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+  "source_page": "https://www.city.kawasaki.jp/880/page/0000087526.html",
+  "built_at": "2026-12-11T19:30:36+09:00"
+}
