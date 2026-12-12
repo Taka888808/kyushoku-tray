@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "available": false,
+  "city": "鹿児島市",
+  "city_code": "kagoshima",
+  "variant_code": "A",
+  "date": "2026-12-12",
+  "dishes": [],
+  "meal_nutrition": {},
+  "monthly_nutrition": {},
+  "message": "土日で給食はありません。",
+  "source_page": "https://www.city.kagoshima.lg.jp/kyoiku/kyoiku/kyusyokucent/20170601/kondate/tyutanikondate.html",
+  "built_at": "2026-12-12T19:41:16+09:00"
+}

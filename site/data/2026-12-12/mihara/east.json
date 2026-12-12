@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "available": false,
+  "city": "三原市",
+  "city_code": "mihara",
+  "variant_code": "east",
+  "date": "2026-12-12",
+  "dishes": [],
+  "meal_nutrition": {},
+  "monthly_nutrition": {},
+  "message": "土日で給食はありません。",
+  "source_page": "https://www.city.mihara.hiroshima.jp/soshiki/43/index.html",
+  "built_at": "2026-12-12T19:41:14+09:00"
+}
