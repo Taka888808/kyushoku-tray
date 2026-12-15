@@ -1,5 +1,6 @@
 {
   "dates": [
+    "2026-12-16",
     "2026-12-14",
     "2026-12-13",
     "2026-12-12",
@@ -8,8 +9,8 @@
     "2026-12-09",
     "2026-12-08"
   ],
-  "latest": "2026-12-14",
-  "last_build": "2026-12-14T18:04:05+09:00",
+  "latest": "2026-12-16",
+  "last_build": "2026-12-16T00:03:11+09:00",
   "errors": [
     {
       "city": "kawasaki",
@@ -29,27 +30,27 @@
     {
       "city": "kagoshima",
       "variant": "A",
-      "error": "Bounding box (0, 0, 186.70237599999996, 90.49780000000003) is entirely outside parent page bounding box (49.83817, 667.6333960000001, 236.54054599999995, 933.8033960000001)"
+      "error": "Bounding box (0, 0, 186.70237599999996, 90.49780000000003) is entirely outside parent page bounding box (427.2429219999999, 667.6333960000001, 613.9452979999999, 933.8033960000001)"
     },
     {
       "city": "kagoshima",
       "variant": "B",
-      "error": "Bounding box (0, 0, 186.70237599999996, 90.49780000000003) is entirely outside parent page bounding box (49.83817, 667.6333960000001, 236.54054599999995, 933.8033960000001)"
+      "error": "Bounding box (0, 0, 186.70237599999996, 90.49780000000003) is entirely outside parent page bounding box (427.2429219999999, 667.6333960000001, 613.9452979999999, 933.8033960000001)"
     },
     {
       "city": "kagoshima",
       "variant": "C",
-      "error": "Bounding box (0, 0, 184.401504, 89.50160000000001) is entirely outside parent page bounding box (49.24268, 663.182, 233.644184, 926.422)"
+      "error": "Bounding box (0, 0, 184.401504, 89.50160000000001) is entirely outside parent page bounding box (422.045688, 663.182, 606.447192, 926.422)"
     },
     {
       "city": "kagoshima",
       "variant": "D",
-      "error": "Bounding box (0, 0, 184.401504, 89.50160000000001) is entirely outside parent page bounding box (49.24268, 663.182, 233.644184, 926.422)"
+      "error": "Bounding box (0, 0, 184.401504, 89.50160000000001) is entirely outside parent page bounding box (422.045688, 663.182, 606.447192, 926.422)"
     },
     {
       "city": "kagoshima",
       "variant": "E",
-      "error": "Bounding box (0, 0, 184.401504, 89.50160000000001) is entirely outside parent page bounding box (49.24268, 663.182, 233.644184, 926.422)"
+      "error": "Bounding box (0, 0, 184.401504, 89.50160000000001) is entirely outside parent page bounding box (422.045688, 663.182, 606.447192, 926.422)"
     }
   ]
 }
