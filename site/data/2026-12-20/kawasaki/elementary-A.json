@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "available": false,
+  "city": "川崎市",
+  "city_code": "kawasaki",
+  "variant_code": "elementary-A",
+  "date": "2026-12-20",
+  "dishes": [],
+  "meal_nutrition": {},
+  "monthly_nutrition": {},
+  "message": "土日で給食はありません。",
+  "source_page": "https://www.city.kawasaki.jp/880/page/0000087526.html",
+  "built_at": "2026-12-20T08:15:32+09:00"
+}
