@@ -1,5 +1,6 @@
 {
   "dates": [
+    "2026-12-21",
     "2026-12-20",
     "2026-12-19",
     "2026-12-18",
@@ -13,7 +14,48 @@
     "2026-12-09",
     "2026-12-08"
   ],
-  "latest": "2026-12-20",
-  "last_build": "2026-12-20T08:15:47+09:00",
-  "errors": []
+  "latest": "2026-12-21",
+  "last_build": "2026-12-21T08:45:33+09:00",
+  "errors": [
+    {
+      "city": "kawasaki",
+      "variant": "elementary-A",
+      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+    },
+    {
+      "city": "kawasaki",
+      "variant": "elementary-B",
+      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+    },
+    {
+      "city": "kawasaki",
+      "variant": "elementary-C",
+      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+    },
+    {
+      "city": "kagoshima",
+      "variant": "A",
+      "error": "Bounding box (0, 0, 186.70237599999996, 37.95552735999998) is entirely outside parent page bounding box (49.83817, 931.8033960000001, 236.54054599999995, 1043.4373)"
+    },
+    {
+      "city": "kagoshima",
+      "variant": "B",
+      "error": "Bounding box (0, 0, 186.70237599999996, 37.95552735999998) is entirely outside parent page bounding box (49.83817, 931.8033960000001, 236.54054599999995, 1043.4373)"
+    },
+    {
+      "city": "kagoshima",
+      "variant": "C",
+      "error": "Bounding box (0, 0, 184.401504, 36.13931399999996) is entirely outside parent page bounding box (49.24268, 924.422, 233.644184, 1030.7141)"
+    },
+    {
+      "city": "kagoshima",
+      "variant": "D",
+      "error": "Bounding box (0, 0, 184.401504, 36.13931399999996) is entirely outside parent page bounding box (49.24268, 924.422, 233.644184, 1030.7141)"
+    },
+    {
+      "city": "kagoshima",
+      "variant": "E",
+      "error": "Bounding box (0, 0, 184.401504, 36.13931399999996) is entirely outside parent page bounding box (49.24268, 924.422, 233.644184, 1030.7141)"
+    }
+  ]
 }
