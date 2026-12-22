@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "city": "鹿児島市",
+  "city_code": "kagoshima",
+  "variant_code": "B",
+  "date": "2026-12-22",
+  "error": "Bounding box (0, 0, 186.70237599999996, 37.95552735999998) is entirely outside parent page bounding box (238.54054599999995, 931.8033960000001, 425.2429219999999, 1043.4373)",
+  "source_page": "https://www.city.kagoshima.lg.jp/kyoiku/kyoiku/kyusyokucent/20170601/kondate/tyutanikondate.html",
+  "built_at": "2026-12-22T11:17:46+09:00"
+}
