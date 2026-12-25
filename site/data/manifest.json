@@ -1,5 +1,6 @@
 {
   "dates": [
+    "2026-12-25",
     "2026-12-24",
     "2026-12-23",
     "2026-12-22",
@@ -17,8 +18,8 @@
     "2026-12-09",
     "2026-12-08"
   ],
-  "latest": "2026-12-24",
-  "last_build": "2026-12-24T09:37:37+09:00",
+  "latest": "2026-12-25",
+  "last_build": "2026-12-25T09:30:34+09:00",
   "errors": [
     {
       "city": "kawasaki",
@@ -38,27 +39,27 @@
     {
       "city": "kagoshima",
       "variant": "A",
-      "error": "Bounding box (0, 0, 186.70237599999996, 37.95552735999998) is entirely outside parent page bounding box (615.9452979999999, 931.8033960000001, 802.6476739999998, 1043.4373)"
+      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
     },
     {
       "city": "kagoshima",
       "variant": "B",
-      "error": "Bounding box (0, 0, 186.70237599999996, 37.95552735999998) is entirely outside parent page bounding box (615.9452979999999, 931.8033960000001, 802.6476739999998, 1043.4373)"
+      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
     },
     {
       "city": "kagoshima",
       "variant": "C",
-      "error": "Bounding box (0, 0, 184.40150399999993, 36.13931399999996) is entirely outside parent page bounding box (608.447192, 924.422, 792.8486959999999, 1030.7141)"
+      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
     },
     {
       "city": "kagoshima",
       "variant": "D",
-      "error": "Bounding box (0, 0, 184.40150399999993, 36.13931399999996) is entirely outside parent page bounding box (608.447192, 924.422, 792.8486959999999, 1030.7141)"
+      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
     },
     {
       "city": "kagoshima",
       "variant": "E",
-      "error": "Bounding box (0, 0, 184.40150399999993, 36.13931399999996) is entirely outside parent page bounding box (608.447192, 924.422, 792.8486959999999, 1030.7141)"
+      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
     }
   ]
 }
