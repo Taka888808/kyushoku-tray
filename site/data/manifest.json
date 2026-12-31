@@ -1,5 +1,6 @@
 {
   "dates": [
+    "2026-12-31",
     "2026-12-30",
     "2026-12-29",
     "2026-12-28",
@@ -23,24 +24,9 @@
     "2026-12-09",
     "2026-12-08"
   ],
-  "latest": "2026-12-30",
-  "last_build": "2026-12-30T10:26:42+09:00",
+  "latest": "2026-12-31",
+  "last_build": "2026-12-31T10:12:22+09:00",
   "errors": [
-    {
-      "city": "kawasaki",
-      "variant": "elementary-A",
-      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
-    },
-    {
-      "city": "kawasaki",
-      "variant": "elementary-B",
-      "error": "川崎市の対象日の献立を抽出できませんでした。"
-    },
-    {
-      "city": "kawasaki",
-      "variant": "elementary-C",
-      "error": "Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
-    },
     {
       "city": "kagoshima",
       "variant": "A",
