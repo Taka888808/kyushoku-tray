@@ -1,5 +1,6 @@
 {
   "dates": [
+    "2027-01-01",
     "2026-12-31",
     "2026-12-30",
     "2026-12-29",
@@ -24,33 +25,28 @@
     "2026-12-09",
     "2026-12-08"
   ],
-  "latest": "2026-12-31",
-  "last_build": "2026-12-31T10:12:22+09:00",
+  "latest": "2027-01-01",
+  "last_build": "2027-01-01T10:30:53+09:00",
   "errors": [
     {
-      "city": "kagoshima",
-      "variant": "A",
-      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
+      "city": "kawasaki",
+      "variant": "elementary-A",
+      "error": "川崎市の対象日の献立を抽出できませんでした。"
     },
     {
-      "city": "kagoshima",
-      "variant": "B",
-      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
+      "city": "kawasaki",
+      "variant": "elementary-B",
+      "error": "川崎市の対象日の献立を抽出できませんでした。"
     },
     {
-      "city": "kagoshima",
-      "variant": "C",
-      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
+      "city": "kawasaki",
+      "variant": "elementary-C",
+      "error": "川崎市の対象日の献立を抽出できませんでした。"
     },
     {
-      "city": "kagoshima",
-      "variant": "D",
-      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
-    },
-    {
-      "city": "kagoshima",
-      "variant": "E",
-      "error": "鹿児島市の対象月・ブロックPDFが見つかりません。"
+      "city": "mihara",
+      "variant": "east",
+      "error": "三原市の当月『今日の給食』ページが見つかりません。"
     }
   ]
 }
